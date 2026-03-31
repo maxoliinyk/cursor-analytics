@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Papa from 'papaparse';
 import type { UsageEvent } from '../types';
+const STORAGE_KEY = 'cursor-analytics-data-v1';
 
 function parseRow(row: Record<string, string>): UsageEvent | null {
   const dateStr = row['Date'];
@@ -42,13 +43,63 @@ export interface CSVParserState {
   error: string | null;
 }
 
+interface StoredUsageEvent extends Omit<UsageEvent, 'date'> {
+  date: string;
+}
+
+interface StoredCSVParserState {
+  events: StoredUsageEvent[];
+  fileNames: string[];
+}
+
+function getInitialState(): CSVParserState {
+  if (typeof window === 'undefined') {
+    return { events: [], fileNames: [], isLoading: false, error: null };
+  }
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { events: [], fileNames: [], isLoading: false, error: null };
+
+    const parsed = JSON.parse(raw) as StoredCSVParserState;
+    const events = (parsed.events || [])
+      .map((event) => {
+        const date = new Date(event.date);
+        if (isNaN(date.getTime())) return null;
+        return { ...event, date };
+      })
+      .filter((event): event is UsageEvent => event !== null);
+
+    return {
+      events,
+      fileNames: parsed.fileNames || [],
+      isLoading: false,
+      error: null,
+    };
+  } catch (error) {
+    void error;
+    return { events: [], fileNames: [], isLoading: false, error: null };
+  }
+}
+
 export function useCSVParser() {
-  const [state, setState] = useState<CSVParserState>({
-    events: [],
-    fileNames: [],
-    isLoading: false,
-    error: null,
-  });
+  const [state, setState] = useState<CSVParserState>(getInitialState);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const storable: StoredCSVParserState = {
+        events: state.events.map((event) => ({
+          ...event,
+          date: event.date.toISOString(),
+        })),
+        fileNames: state.fileNames,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(storable));
+    } catch (error) {
+      void error;
+    }
+  }, [state.events, state.fileNames]);
 
   const parseFiles = useCallback((files: File[]) => {
     setState((prev) => ({ ...prev, isLoading: true, error: null }));
